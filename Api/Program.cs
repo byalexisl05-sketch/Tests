@@ -1,5 +1,8 @@
 using Api.Infrastructure;
+using Api.Infrastructure.Data;
 using Api.Features.Products.CreateProduct;
+using Api.Features.Users.CreateUser;
+using Api.Features.Users.GetUsers;
 using FluentValidation;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -31,6 +34,11 @@ app.MapControllers();
 
 // Mapear los endpoints de Vertical Slices
 app.MapCreateProduct();
+app.MapCreateUser();
+app.MapGetUsers();
+
+// Inicializar base de datos y sembrar datos con Bogus
+await DbInitializer.InitializeAsync(app.Services);
 
 app.Run();
 

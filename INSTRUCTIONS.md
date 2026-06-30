@@ -321,9 +321,177 @@ public static class CreateProductEndpoint
 }
 ```
 
+#### Caso de Uso: Crear Usuario (`Features/Users/CreateUser/CreateUser.cs`)
+```csharp
+using Api.Domain.Entities;
+using Api.Domain.ValueObjects;
+using Api.Infrastructure.Data;
+using FluentValidation;
+using MediatR;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+
+namespace Api.Features.Users.CreateUser;
+
+public record CreateUserCommand(string FirstName, string LastName, string Email) : IRequest<Guid>;
+
+public class CreateUserValidator : AbstractValidator<CreateUserCommand>
+{
+    public CreateUserValidator()
+    {
+        RuleFor(x => x.FirstName).NotEmpty().MaximumLength(100);
+        RuleFor(x => x.LastName).NotEmpty().MaximumLength(100);
+        RuleFor(x => x.Email).NotEmpty().EmailAddress();
+    }
+}
+
+internal sealed class CreateUserCommandHandler : IRequestHandler<CreateUserCommand, Guid>
+{
+    private readonly ApplicationDbContext _context;
+
+    public CreateUserCommandHandler(ApplicationDbContext context)
+    {
+        _context = context;
+    }
+
+    public async Task<Guid> Handle(CreateUserCommand request, CancellationToken cancellationToken)
+    {
+        var email = Email.From(request.Email);
+        var user = new User(Guid.NewGuid(), request.FirstName, request.LastName, email);
+
+        _context.Users.Add(user);
+        await _context.SaveChangesAsync(cancellationToken);
+
+        return user.Id;
+    }
+}
+
+public static class CreateUserEndpoint
+{
+    public static void MapCreateUser(this IEndpointRouteBuilder app)
+    {
+        app.MapPost("/api/users", async (CreateUserCommand command, ISender sender) =>
+        {
+            var userId = await sender.Send(command);
+            return Results.Created($"/api/users/{userId}", new { Id = userId });
+        })
+        .WithName("CreateUser")
+        .WithTags("Users")
+        .Produces<Guid>(StatusCodes.Status201Created)
+        .Produces(StatusCodes.Status400BadRequest);
+    }
+}
+```
+
+#### Caso de Uso: Obtener Usuarios (`Features/Users/GetUsers/GetUsers.cs`)
+```csharp
+using Api.Domain.Entities;
+using Api.Infrastructure.Data;
+using MediatR;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+
+namespace Api.Features.Users.GetUsers;
+
+public record GetUsersQuery : IRequest<List<UserDto>>;
+
+public record UserDto(Guid Id, string FirstName, string LastName, string Email, DateTime CreatedAt);
+
+internal sealed class GetUsersQueryHandler : IRequestHandler<GetUsersQuery, List<UserDto>>
+{
+    private readonly ApplicationDbContext _context;
+
+    public GetUsersQueryHandler(ApplicationDbContext context)
+    {
+        _context = context;
+    }
+
+    public async Task<List<UserDto>> Handle(GetUsersQuery request, CancellationToken cancellationToken)
+    {
+        return await _context.Users
+            .Select(u => new UserDto(u.Id, u.FirstName, u.LastName, u.Email.Value, u.CreatedAt))
+            .ToListAsync(cancellationToken);
+    }
+}
+
+public static class GetUsersEndpoint
+{
+    public static void MapGetUsers(this IEndpointRouteBuilder app)
+    {
+        app.MapGet("/api/users", async (ISender sender) =>
+        {
+            var users = await sender.Send(new GetUsersQuery());
+            return Results.Ok(users);
+        })
+        .WithName("GetUsers")
+        .WithTags("Users")
+        .Produces<List<UserDto>>(StatusCodes.Status200OK);
+    }
+}
+```
+
 ---
 
 ### 3. Capa de Infraestructura (Infrastructure)
+
+La infraestructura contiene la conexión a base de datos, la configuración técnica del sistema y procesos como la siembra de datos.
+
+#### Siembra de Datos con Bogus (`Infrastructure/Data/DbInitializer.cs`)
+Utilizando Bogus, generamos 15 entidades de usuario ficticias con datos realistas si la base de datos se encuentra vacía.
+
+```csharp
+using Api.Domain.Entities;
+using Api.Domain.ValueObjects;
+using Bogus;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Api.Infrastructure.Data;
+
+public static class DbInitializer
+{
+    public static async Task InitializeAsync(IServiceProvider serviceProvider)
+    {
+        using var scope = serviceProvider.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var logger = scope.ServiceProvider.GetRequiredService<ILogger<ApplicationDbContext>>();
+
+        try
+        {
+            await context.Database.EnsureCreatedAsync();
+
+            if (!await context.Users.AnyAsync())
+            {
+                logger.LogInformation("Iniciando la generación de datos de prueba (seeding) con Bogus...");
+
+                var userFaker = new Faker<User>()
+                    .CustomInstantiator(f => new User(
+                        Guid.NewGuid(),
+                        f.Name.FirstName(),
+                        f.Name.LastName(),
+                        Email.From(f.Internet.Email(f.Name.FirstName(), f.Name.LastName()))
+                    ));
+
+                var seedUsers = userFaker.Generate(15);
+                context.Users.AddRange(seedUsers);
+                await context.SaveChangesAsync();
+
+                logger.LogInformation("Se han generado {Count} usuarios de prueba.", seedUsers.Count);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Ocurrió un error al inicializar y sembrar la base de datos.");
+        }
+    }
+}
+```
+
+---
 
 La infraestructura contiene la conexión a base de datos y la configuración técnica del sistema.
 
@@ -331,6 +499,7 @@ La infraestructura contiene la conexión a base de datos y la configuración té
 
 ```csharp
 using Api.Domain.Entities;
+using Api.Domain.ValueObjects;
 using Microsoft.EntityFrameworkCore;
 
 namespace Api.Infrastructure.Data;
@@ -351,17 +520,11 @@ public class ApplicationDbContext : DbContext
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Name).IsRequired().HasMaxLength(100);
             
-            // Configurar el Objeto de Valor como una propiedad incrustada (Owned Entity)
-            entity.OwnsOne(e => e.Price, price =>
-            {
-                price.Property(p => p.Amount)
-                    .HasColumnName("PriceAmount")
-                    .HasPrecision(18, 2);
-                    
-                price.Property(p => p.Currency)
-                    .HasColumnName("PriceCurrency")
-                    .HasMaxLength(3);
-            });
+            // Configurar la propiedad Vogen Price usando su convertidor generado
+            entity.Property(e => e.Price)
+                .HasConversion<Price.EfCoreValueConverter>()
+                .HasColumnName("Price")
+                .HasPrecision(18, 2);
         });
 
         modelBuilder.Entity<User>(entity =>
@@ -370,16 +533,14 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.FirstName).IsRequired().HasMaxLength(100);
             entity.Property(e => e.LastName).IsRequired().HasMaxLength(100);
             
-            // Configurar el correo como un Objeto de Valor embebido
-            entity.OwnsOne(e => e.Email, email =>
-            {
-                email.Property(e => e.Value)
-                    .HasColumnName("Email")
-                    .IsRequired()
-                    .HasMaxLength(150);
-                
-                email.HasIndex(e => e.Value).IsUnique();
-            });
+            // Configurar la propiedad Vogen Email usando su convertidor generado
+            entity.Property(e => e.Email)
+                .HasConversion<Email.EfCoreValueConverter>()
+                .HasColumnName("Email")
+                .IsRequired()
+                .HasMaxLength(150);
+
+            entity.HasIndex(e => e.Email).IsUnique();
         });
 
         base.OnModelCreating(modelBuilder);
@@ -401,7 +562,9 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
-        var connectionString = configuration.GetConnectionString("DefaultConnection") 
+        // En .NET Aspire, la cadena de conexión se pasa con la clave asignada en el AppHost ("bd")
+        var connectionString = configuration.GetConnectionString("bd") 
+            ?? configuration.GetConnectionString("DefaultConnection") 
             ?? "Server=(localdb)\\mssqllocaldb;Database=CleanApiDb;Trusted_Connection=True;MultipleActiveResultSets=true";
 
         services.AddDbContext<ApplicationDbContext>(options =>
@@ -420,9 +583,11 @@ Para orquestar todo en `Program.cs`:
 
 ```csharp
 using Api.Infrastructure;
+using Api.Infrastructure.Data;
 using Api.Features.Products.CreateProduct;
+using Api.Features.Users.CreateUser;
+using Api.Features.Users.GetUsers;
 using FluentValidation;
-using MediatR;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -448,7 +613,11 @@ app.UseHttpsRedirection();
 
 // 4. Mapear los Endpoints de los Vertical Slices
 app.MapCreateProduct();
-// Aquí mapearás el resto de endpoints...
+app.MapCreateUser();
+app.MapGetUsers();
+
+// 5. Inicializar base de datos y sembrar datos de prueba con Bogus
+await DbInitializer.InitializeAsync(app.Services);
 
 app.Run();
 ```

@@ -9,8 +9,9 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
-        // En un proyecto real, se leería de la configuración. Usamos una base de datos localdb por defecto para desarrollo.
-        var connectionString = configuration.GetConnectionString("DefaultConnection") 
+        // En .NET Aspire, la cadena de conexión se pasa con la clave asignada en el AppHost ("bd")
+        var connectionString = configuration.GetConnectionString("bd") 
+            ?? configuration.GetConnectionString("DefaultConnection") 
             ?? "Server=(localdb)\\mssqllocaldb;Database=CleanApiDb;Trusted_Connection=True;MultipleActiveResultSets=true";
 
         services.AddDbContext<ApplicationDbContext>(options =>
