@@ -22,23 +22,27 @@ public static class DbInitializer
 
             if (!await context.Users.AnyAsync())
             {
-                logger.LogInformation("Iniciando la generación de datos de prueba (seeding) con Bogus...");
+                logger.LogInformation(
+                    "Iniciando la generación de datos de prueba (seeding) con Bogus..."
+                );
 
                 // Configurar Faker para generar usuarios del dominio usando Vogen Email
-                var userFaker = new Faker<User>()
-                    .CustomInstantiator(f => new User(
-                        Guid.NewGuid(),
-                        f.Name.FirstName(),
-                        f.Name.LastName(),
-                        Email.From(f.Internet.Email(f.Name.FirstName(), f.Name.LastName()))
-                    ));
+                var userFaker = new Faker<User>().CustomInstantiator(f => new User(
+                    Guid.NewGuid(),
+                    f.Name.FirstName(),
+                    f.Name.LastName(),
+                    Email.From(f.Internet.Email(f.Name.FirstName(), f.Name.LastName()))
+                ));
 
                 var seedUsers = userFaker.Generate(15);
 
                 context.Users.AddRange(seedUsers);
                 await context.SaveChangesAsync();
 
-                logger.LogInformation("Se han generado {Count} usuarios de prueba con éxito.", seedUsers.Count);
+                logger.LogInformation(
+                    "Se han generado {Count} usuarios de prueba con éxito.",
+                    seedUsers.Count
+                );
             }
         }
         catch (Exception ex)

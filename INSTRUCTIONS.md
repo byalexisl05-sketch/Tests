@@ -1,6 +1,8 @@
-# Guía de Clean Architecture (Single-Project + Vertical Slice + CQRS)
+# Guía de Clean Architecture (Single-Project + Vertical Slice + CQRS con Controladores)
 
 Esta guía detalla las instrucciones para estructurar un proyecto de ASP.NET Core API utilizando una arquitectura limpia simplificada en **un solo proyecto físico**. Combinamos las bondades de **Clean Architecture** (aislamiento del dominio e inversión de dependencia) con **Vertical Slice Architecture / CQRS** (alta cohesión por funcionalidad) para lograr un sistema altamente mantenible, escalable y libre de sobre-ingeniería de múltiples proyectos `.csproj`.
+
+En este diseño, la comunicación externa (HTTP) se resuelve mediante **Controladores tradicionales** de ASP.NET Core (`ApiController`), mientras que los componentes internos de cada caso de uso (Command, Query, Handler, Validaciones y DTOs) se agrupan en **un solo archivo por feature** para maximizar la cohesión y claridad de la solución.
 
 ---
 
@@ -9,15 +11,16 @@ Esta guía detalla las instrucciones para estructurar un proyecto de ASP.NET Cor
 En lugar de separar la solución en múltiples proyectos (`.Core`, `.Application`, `.Infrastructure`, `.Api`), organizamos todo dentro del proyecto único **Api** utilizando espacios de nombres (namespaces) y carpetas bien delimitadas:
 
 ```
-Features[Capilla de Features / Vertical Slices] --> Domain[Capilla de Dominio]
-Infrastructure[Infraestructura] --> Domain
+Controllers [Controladores HTTP] --> Features [Vertical Slices] --> Domain [Capilla de Dominio]
+Infrastructure [Infraestructura / Datos] --> Domain
 Infrastructure --> Features
-ApiBootstrap[Program.cs / Endpoints] --> Features
-ApiBootstrap --> Infrastructure
+Program.cs [Orquestador] --> Controllers
+Program.cs --> Infrastructure
 ```
 
-*   **Dominio (Domain)**: El núcleo del negocio. No depende de nada (cero referencias a otras carpetas o paquetes externos de BD/API). Contiene Entidades, Objetos de Valor (Value Objects), Eventos de Dominio y Excepciones.
-*   **Características (Features / Aplicación)**: Aquí implementamos CQRS (Commands, Queries, Handlers). Cada feature representa un caso de uso vertical (Vertical Slice). Si cambia una funcionalidad de "Crear Producto", solo modificamos la carpeta de esa feature.
+*   **Dominio (Domain)**: El núcleo del negocio. No depende de nada. Contiene Entidades, Objetos de Valor (Value Objects de Vogen), Eventos de Dominio y Excepciones.
+*   **Características (Features / Aplicación)**: Aquí implementamos CQRS (Commands, Queries, Handlers, Validaciones y DTOs) en un solo archivo. Si cambia una funcionalidad de "Crear Producto", solo modificamos la carpeta/archivo de esa feature.
+*   **Controladores (Controllers)**: Actúan como puntos de entrada HTTP tradicionales (`ApiController`). Reciben las peticiones, las delegan a MediatR (`ISender`) y devuelven respuestas HTTP adecuadas (`Ok`, `Created`, etc.).
 *   **Infraestructura (Infrastructure)**: Implementa las interfaces del dominio o características utilizando tecnologías externas (EF Core, Dapper, SMTP, APIs de terceros, etc.).
 
 ---
@@ -31,28 +34,30 @@ Api/
 │
 ├── Domain/                     # NÚCLEO: Lógica y Reglas de Negocio (Sin dependencias externas)
 │   ├── Common/                 # Clases base (Entity, ValueObject, DomainEvent)
+│   │   └── Entity.cs           # Clase abstracta con propiedades comunes (Id, CreatedAt)
 │   ├── Entities/               # Entidades de negocio (ej. Product, User)
-│   ├── ValueObjects/           # Objetos de valor inmutables (ej. Money, Email, Address)
-│   ├── Exceptions/             # Excepciones de negocio específicas
-│   └── Repositories/           # Contratos de persistencia (ej. IProductRepository)
+│   └── ValueObjects/           # Objetos de valor Vogen (ej. Price, Email)
 │
 ├── Features/                   # APLICACIÓN: Vertical Slices organizados por Dominio/Funcionalidad
-│   └── Products/               # Módulo de Productos
-│       ├── CreateProduct/      # Caso de Uso: Crear Producto (Command + Handler + Endpoint)
-│       │   ├── CreateProduct.cs          # Archivo unificado o dividido (Command, Handler, Validator)
-│       │   └── CreateProductEndpoint.cs  # Definición de Endpoint (Minimal APIs o Controller)
-│       ├── GetProduct/         # Caso de Uso: Obtener Producto (Query + Handler + Endpoint)
-│       │   ├── GetProduct.cs
-│       │   └── GetProductEndpoint.cs
-│       └── Common/             # DTOs y Mappers específicos de este conjunto de features
+│   ├── Products/               # Módulo de Productos
+│   │   └── CreateProduct/
+│   │       └── CreateProduct.cs  # Archivo ÚNICO (Command + Handler + Validator)
+│   └── Users/                  # Módulo de Usuarios
+│       ├── CreateUser/
+│       │   └── CreateUser.cs     # Archivo ÚNICO (Command + Handler + Validator)
+│       └── GetUsers/
+│           └── GetUsers.cs       # Archivo ÚNICO (Query + Handler + DTOs)
+│
+├── Controllers/                # API: Controladores HTTP que despachan a MediatR
+│   ├── ProductsController.cs   # Acciones para productos
+│   └── UsersController.cs      # Acciones para usuarios (listar, crear, etc.)
 │
 ├── Infrastructure/             # DETALLES: Implementaciones de tecnología y servicios externos
 │   ├── Data/                   # Persistencia de Datos
 │   │   ├── ApplicationDbContext.cs
-│   │   ├── Migrations/         # Migraciones de EF Core
-│   │   └── Repositories/       # Implementaciones concretas de interfaces de repositorios
-│   ├── Services/               # Clientes de APIs externas, Email, JWT, etc.
-│   └── DependencyInjection.cs  # Métodos de extensión para registrar servicios de infraestructura
+│   │   ├── DbInitializer.cs    # Inicialización y Sembrado (Seed) con Bogus
+│   │   └── Migrations/         # Migraciones de EF Core
+│   └── DependencyInjection.cs  # Métodos de extensión para registrar servicios (.NET Aspire)
 │
 ├── Program.cs                  # Configuración y bootstrapping del API
 └── appsettings.json
@@ -62,7 +67,7 @@ Api/
 
 ## 📦 Paquetes NuGet Recomendados
 
-Para dar soporte a esta arquitectura dentro del proyecto `Api.csproj`, se sugiere instalar los siguientes paquetes:
+Para dar soporte a esta arquitectura dentro del proyecto `Api.csproj`, se sugieren e instalan los siguientes paquetes:
 
 ```bash
 # Para CQRS y envío de comandos/queries en memoria
@@ -71,30 +76,28 @@ dotnet add package MediatR
 # Para validación declarativa de datos de entrada
 dotnet add package FluentValidation.DependencyInjectionExtensions
 
-# Para mapear automáticamente entre entidades y DTOs (Opcional, se puede hacer manual)
-dotnet add package Mapster
+# Para generación automatizada de Objetos de Valor robustos y seguros
+dotnet add package Vogen
+
+# Para generación de datos mock realistas (Seeds)
+dotnet add package Bogus
 
 # Para acceso a base de datos mediante Entity Framework Core
 dotnet add package Microsoft.EntityFrameworkCore.SqlServer
 dotnet add package Microsoft.EntityFrameworkCore.Design
-
-# Para registrar endpoints de Minimal APIs de manera limpia y modular (Opcional)
-dotnet add package Carter
 ```
 
 ---
 
 ## 💻 Ejemplos de Implementación de Código
 
-A continuación se presentan los ejemplos de código base para implementar esta estructura.
+A continuación se presentan los ejemplos de código base de la solución actual.
 
 ### 1. Capa de Dominio (Domain)
 
 El dominio contiene reglas inmutables y debe estar libre de dependencias de bases de datos o frameworks externos.
 
 #### Entidad Base (`Domain/Common/Entity.cs`)
-Para mantener el código reutilizable, todas las entidades heredan de esta clase base que encapsula el identificador único (`Id`) y campos comunes como la fecha de creación.
-
 ```csharp
 namespace Api.Domain.Common;
 
@@ -106,7 +109,7 @@ public abstract class Entity
 ```
 
 #### Objetos de Valor con Vogen (`Domain/ValueObjects/`)
-Los objetos de valor se modelan utilizando la librería **Vogen**, la cual genera mediante Source Generators la estructura inmutable óptima para cada tipo y maneja la validación de manera nativa sin necesidad de código repetitivo de comparación.
+Los objetos de valor son inmutables y se definen por sus atributos.
 
 ##### Correo Electrónico (`Email.cs`)
 ```csharp
@@ -150,7 +153,6 @@ public partial struct Price
 ```
 
 #### Entidades de Dominio (Domain/Entities/)
-Las entidades de dominio heredan de la clase reutilizable `Entity` y consumen los tipos fuertemente tipados provistos por Vogen.
 
 ##### Producto (`Product.cs`)
 ```csharp
@@ -233,12 +235,11 @@ public class User : Entity
 
 ---
 
-### 2. Capa de Features (CQRS + Vertical Slice)
+### 2. Capa de Features (CQRS + Vertical Slices en Archivo Único)
 
-Cada caso de uso está autocontenido. En el mismo directorio, o incluso en el mismo archivo (gracias a C# `file` scopes y records), podemos definir el Command, Handler y Validator para evitar saltar entre múltiples carpetas.
+Cada caso de uso está autocontenido en un solo archivo que encapsula su Request, su Validator y su Handler.
 
 #### Caso de Uso: Crear Producto (`Features/Products/CreateProduct/CreateProduct.cs`)
-
 ```csharp
 using Api.Domain.Entities;
 using Api.Domain.ValueObjects;
@@ -248,13 +249,8 @@ using MediatR;
 
 namespace Api.Features.Products.CreateProduct;
 
-// 1. Comando (Request de MediatR)
-public record CreateProductCommand(
-    string Name, 
-    string Description, 
-    decimal PriceAmount) : IRequest<Guid>;
+public record CreateProductCommand(string Name, string Description, decimal PriceAmount) : IRequest<Guid>;
 
-// 2. Validador (FluentValidation)
 public class CreateProductValidator : AbstractValidator<CreateProductCommand>
 {
     public CreateProductValidator()
@@ -264,7 +260,6 @@ public class CreateProductValidator : AbstractValidator<CreateProductCommand>
     }
 }
 
-// 3. Manejador (Handler de MediatR)
 internal sealed class CreateProductCommandHandler : IRequestHandler<CreateProductCommand, Guid>
 {
     private readonly ApplicationDbContext _context;
@@ -293,34 +288,6 @@ internal sealed class CreateProductCommandHandler : IRequestHandler<CreateProduc
 }
 ```
 
-#### Endpoint (`Features/Products/CreateProduct/CreateProductEndpoint.cs`)
-Definición del Endpoint HTTP utilizando Minimal APIs (o si prefieres, un Controller tradicional redirigiendo a MediatR).
-
-```csharp
-using MediatR;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
-
-namespace Api.Features.Products.CreateProduct;
-
-public static class CreateProductEndpoint
-{
-    public static void MapCreateProduct(this IEndpointRouteBuilder app)
-    {
-        app.MapPost("/api/products", async (CreateProductCommand command, ISender sender) =>
-        {
-            var productId = await sender.Send(command);
-            return Results.Created($"/api/products/{productId}", new { Id = productId });
-        })
-        .WithName("CreateProduct")
-        .WithTags("Products")
-        .Produces<Guid>(StatusCodes.Status201Created)
-        .Produces(StatusCodes.Status400BadRequest);
-    }
-}
-```
-
 #### Caso de Uso: Crear Usuario (`Features/Users/CreateUser/CreateUser.cs`)
 ```csharp
 using Api.Domain.Entities;
@@ -328,9 +295,6 @@ using Api.Domain.ValueObjects;
 using Api.Infrastructure.Data;
 using FluentValidation;
 using MediatR;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 
 namespace Api.Features.Users.CreateUser;
 
@@ -366,22 +330,6 @@ internal sealed class CreateUserCommandHandler : IRequestHandler<CreateUserComma
         return user.Id;
     }
 }
-
-public static class CreateUserEndpoint
-{
-    public static void MapCreateUser(this IEndpointRouteBuilder app)
-    {
-        app.MapPost("/api/users", async (CreateUserCommand command, ISender sender) =>
-        {
-            var userId = await sender.Send(command);
-            return Results.Created($"/api/users/{userId}", new { Id = userId });
-        })
-        .WithName("CreateUser")
-        .WithTags("Users")
-        .Produces<Guid>(StatusCodes.Status201Created)
-        .Produces(StatusCodes.Status400BadRequest);
-    }
-}
 ```
 
 #### Caso de Uso: Obtener Usuarios (`Features/Users/GetUsers/GetUsers.cs`)
@@ -389,18 +337,24 @@ public static class CreateUserEndpoint
 using Api.Domain.Entities;
 using Api.Infrastructure.Data;
 using MediatR;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
+using System.ComponentModel.DataAnnotations;
 
 namespace Api.Features.Users.GetUsers;
 
-public record GetUsersQuery : IRequest<List<UserDto>>;
+public record PaginatedResult<T>(List<T> Items, int PageNumber, int PageSize, int TotalCount, int TotalPages);
+
+public record GetUsersQuery(
+    [property: Range(1, int.MaxValue, ErrorMessage = "pageNumber debe ser mayor o igual a 1.")]
+    int PageNumber = 1,
+
+    [property: Range(1, 100, ErrorMessage = "pageSize debe ser entre 1 y 100.")]
+    int PageSize = 20
+) : IRequest<PaginatedResult<UserDto>>;
 
 public record UserDto(Guid Id, string FirstName, string LastName, string Email, DateTime CreatedAt);
 
-internal sealed class GetUsersQueryHandler : IRequestHandler<GetUsersQuery, List<UserDto>>
+internal sealed class GetUsersQueryHandler : IRequestHandler<GetUsersQuery, PaginatedResult<UserDto>>
 {
     private readonly ApplicationDbContext _context;
 
@@ -409,39 +363,156 @@ internal sealed class GetUsersQueryHandler : IRequestHandler<GetUsersQuery, List
         _context = context;
     }
 
-    public async Task<List<UserDto>> Handle(GetUsersQuery request, CancellationToken cancellationToken)
+    public async Task<PaginatedResult<UserDto>> Handle(GetUsersQuery request, CancellationToken cancellationToken)
     {
-        return await _context.Users
+        var query = _context.Users.OrderBy(u => u.CreatedAt);
+
+        var totalCount = await query.CountAsync(cancellationToken);
+        var totalPages = (int)Math.Ceiling(totalCount / (double)request.PageSize);
+
+        var items = await query
+            .Skip((request.PageNumber - 1) * request.PageSize)
+            .Take(request.PageSize)
             .Select(u => new UserDto(u.Id, u.FirstName, u.LastName, u.Email.Value, u.CreatedAt))
             .ToListAsync(cancellationToken);
-    }
-}
 
-public static class GetUsersEndpoint
-{
-    public static void MapGetUsers(this IEndpointRouteBuilder app)
-    {
-        app.MapGet("/api/users", async (ISender sender) =>
-        {
-            var users = await sender.Send(new GetUsersQuery());
-            return Results.Ok(users);
-        })
-        .WithName("GetUsers")
-        .WithTags("Users")
-        .Produces<List<UserDto>>(StatusCodes.Status200OK);
+        return new PaginatedResult<UserDto>(items, request.PageNumber, request.PageSize, totalCount, totalPages);
     }
 }
 ```
 
 ---
 
-### 3. Capa de Infraestructura (Infrastructure)
+### 3. Capa de Controladores (Controllers)
 
-La infraestructura contiene la conexión a base de datos, la configuración técnica del sistema y procesos como la siembra de datos.
+Los controladores exponen las rutas HTTP y delegan la ejecución a MediatR.
+
+#### Productos (`Controllers/ProductsController.cs`)
+```csharp
+using Api.Features.Products.CreateProduct;
+using MediatR;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Api.Controllers;
+
+[ApiController]
+[Route("api/[controller]")]
+public class ProductsController : ControllerBase
+{
+    private readonly ISender _sender;
+
+    public ProductsController(ISender sender)
+    {
+        _sender = sender;
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> Create([FromBody] CreateProductCommand command)
+    {
+        var id = await _sender.Send(command);
+        return CreatedAtAction(nameof(Create), new { id }, new { Id = id });
+    }
+}
+```
+
+#### Usuarios (`Controllers/UsersController.cs`)
+```csharp
+using Api.Features.Users.CreateUser;
+using Api.Features.Users.GetUsers;
+using MediatR;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Api.Controllers;
+
+[ApiController]
+[Route("api/[controller]")]
+public class UsersController : ControllerBase
+{
+    private readonly ISender _sender;
+
+    public UsersController(ISender sender)
+    {
+        _sender = sender;
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> Create([FromBody] CreateUserCommand command)
+    {
+        var id = await _sender.Send(command);
+        return Created($"/api/users/{id}", new { Id = id });
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> GetAll([FromQuery] GetUsersQuery query)
+    {
+        var users = await _sender.Send(query);
+        return Ok(users);
+    }
+}
+```
+
+> Nota: la ruta `GET /api/users` ahora acepta parámetros de consulta `pageNumber` y `pageSize`.
+> Estos parámetros se validan automáticamente y devuelven un resultado paginado.
+
+---
+
+### 4. Capa de Infraestructura (Infrastructure)
+
+La infraestructura contiene la conexión a base de datos, la configuración técnica y procesos técnicos como el sembrado de base de datos.
+
+#### Contexto de Base de Datos (`Infrastructure/Data/ApplicationDbContext.cs`)
+```csharp
+using Api.Domain.Entities;
+using Api.Domain.ValueObjects;
+using Microsoft.EntityFrameworkCore;
+
+namespace Api.Infrastructure.Data;
+
+public class ApplicationDbContext : DbContext
+{
+    public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options) : base(options)
+    {
+    }
+
+    public DbSet<Product> Products => Set<Product>();
+    public DbSet<User> Users => Set<User>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Product>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Name).IsRequired().HasMaxLength(100);
+            
+            // Convertidor Vogen Price
+            entity.Property(e => e.Price)
+                .HasConversion<Price.EfCoreValueConverter>()
+                .HasColumnName("Price")
+                .HasPrecision(18, 2);
+        });
+
+        modelBuilder.Entity<User>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.FirstName).IsRequired().HasMaxLength(100);
+            entity.Property(e => e.LastName).IsRequired().HasMaxLength(100);
+            
+            // Convertidor Vogen Email
+            entity.Property(e => e.Email)
+                .HasConversion<Email.EfCoreValueConverter>()
+                .HasColumnName("Email")
+                .IsRequired()
+                .HasMaxLength(150);
+
+            entity.HasIndex(e => e.Email).IsUnique();
+        });
+
+        base.OnModelCreating(modelBuilder);
+    }
+}
+```
 
 #### Siembra de Datos con Bogus (`Infrastructure/Data/DbInitializer.cs`)
-Utilizando Bogus, generamos 15 entidades de usuario ficticias con datos realistas si la base de datos se encuentra vacía.
-
 ```csharp
 using Api.Domain.Entities;
 using Api.Domain.ValueObjects;
@@ -491,65 +562,7 @@ public static class DbInitializer
 }
 ```
 
----
-
-La infraestructura contiene la conexión a base de datos y la configuración técnica del sistema.
-
-#### Contexto de Base de Datos (`Infrastructure/Data/ApplicationDbContext.cs`)
-
-```csharp
-using Api.Domain.Entities;
-using Api.Domain.ValueObjects;
-using Microsoft.EntityFrameworkCore;
-
-namespace Api.Infrastructure.Data;
-
-public class ApplicationDbContext : DbContext
-{
-    public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options) : base(options)
-    {
-    }
-
-    public DbSet<Product> Products => Set<Product>();
-    public DbSet<User> Users => Set<User>();
-
-    protected override void OnModelCreating(ModelBuilder modelBuilder)
-    {
-        modelBuilder.Entity<Product>(entity =>
-        {
-            entity.HasKey(e => e.Id);
-            entity.Property(e => e.Name).IsRequired().HasMaxLength(100);
-            
-            // Configurar la propiedad Vogen Price usando su convertidor generado
-            entity.Property(e => e.Price)
-                .HasConversion<Price.EfCoreValueConverter>()
-                .HasColumnName("Price")
-                .HasPrecision(18, 2);
-        });
-
-        modelBuilder.Entity<User>(entity =>
-        {
-            entity.HasKey(e => e.Id);
-            entity.Property(e => e.FirstName).IsRequired().HasMaxLength(100);
-            entity.Property(e => e.LastName).IsRequired().HasMaxLength(100);
-            
-            // Configurar la propiedad Vogen Email usando su convertidor generado
-            entity.Property(e => e.Email)
-                .HasConversion<Email.EfCoreValueConverter>()
-                .HasColumnName("Email")
-                .IsRequired()
-                .HasMaxLength(150);
-
-            entity.HasIndex(e => e.Email).IsUnique();
-        });
-
-        base.OnModelCreating(modelBuilder);
-    }
-}
-```
-
 #### Configuración de Dependencias (`Infrastructure/DependencyInjection.cs`)
-
 ```csharp
 using Api.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
@@ -562,7 +575,7 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
-        // En .NET Aspire, la cadena de conexión se pasa con la clave asignada en el AppHost ("bd")
+        // En .NET Aspire, se busca la cadena de conexión "bd" configurada en el AppHost.
         var connectionString = configuration.GetConnectionString("bd") 
             ?? configuration.GetConnectionString("DefaultConnection") 
             ?? "Server=(localdb)\\mssqllocaldb;Database=CleanApiDb;Trusted_Connection=True;MultipleActiveResultSets=true";
@@ -579,14 +592,9 @@ public static class DependencyInjection
 
 ## 🚀 Puesta en Marcha (`Program.cs`)
 
-Para orquestar todo en `Program.cs`:
-
 ```csharp
 using Api.Infrastructure;
 using Api.Infrastructure.Data;
-using Api.Features.Products.CreateProduct;
-using Api.Features.Users.CreateUser;
-using Api.Features.Users.GetUsers;
 using FluentValidation;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -594,11 +602,14 @@ var builder = WebApplication.CreateBuilder(args);
 // 1. Agregar servicios de Infraestructura y Datos
 builder.Services.AddInfrastructure(builder.Configuration);
 
-// 2. Registrar MediatR escaneando el ensamblado del proyecto único
+// 2. Registrar MediatR escaneando el ensamblado
 builder.Services.AddMediatR(cfg => cfg.RegisterServicesFromAssembly(typeof(Program).Assembly));
 
-// 3. Registrar FluentValidation para validaciones automáticas
+// 3. Registrar FluentValidation
 builder.Services.AddValidatorsFromAssembly(typeof(Program).Assembly);
+
+// 4. Registrar Controladores HTTP
+builder.Services.AddControllers();
 
 builder.Services.AddOpenApi();
 
@@ -611,12 +622,12 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
-// 4. Mapear los Endpoints de los Vertical Slices
-app.MapCreateProduct();
-app.MapCreateUser();
-app.MapGetUsers();
+app.UseAuthorization();
 
-// 5. Inicializar base de datos y sembrar datos de prueba con Bogus
+// 5. Mapear rutas de controladores
+app.MapControllers();
+
+// 6. Inicializar base de datos y sembrar datos de prueba con Bogus
 await DbInitializer.InitializeAsync(app.Services);
 
 app.Run();
@@ -626,7 +637,7 @@ app.Run();
 
 ## 🛠️ Buenas Prácticas a Seguir
 
-1.  **Sin Referencias Cruzadas en Features**: Una feature (por ejemplo, `Products/CreateProduct`) no debe depender o llamar a otra feature (`Users/CreateUser`). Si necesitan compartir lógica, muévela a un servicio compartido en la infraestructura o a clases comunes dentro de `Domain`.
-2.  **Validación Temprana**: Valida las solicitudes entrantes (Commands/Queries) en la capa de Features mediante `FluentValidation` antes de que toquen el dominio.
-3.  **Mantén el Dominio Puro**: No coloques lógica de acceso a datos, librerías de mapeo JSON o frameworks externos dentro de `Domain`.
-4.  **Uso Eficiente de Registros (Records)**: Usa `record` para los Commands y Queries ya que son DTOs inmutables por definición.
+1.  **Un Solo Archivo por Feature**: Las clases `Command/Query`, `Validator`, `Handler` y los correspondientes `DTOs` de mapeo deben escribirse dentro del mismo archivo físico (ej. `CreateProduct.cs`) para evitar la fragmentación.
+2.  **Responsabilidad Única del Controlador**: El controlador únicamente interactúa con MediatR. No contiene lógica de validación, lógica de mapeo avanzada o accesos directos a base de datos.
+3.  **Aislamiento en Features**: Las slices verticales (`Features/`) son autocontenidas y no deben llamarse unas a otras directamente.
+4.  **Acceso Directo a DbContext en Features**: Las slices verticales (`Features/`) inyectan y utilizan directamente `ApplicationDbContext` para operaciones de lectura y escritura. Esto evita el uso redundante de capas de abstracción como repositorios personalizados y optimiza el uso de características nativas de EF Core (como LINQ y tracking).

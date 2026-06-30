@@ -1,8 +1,5 @@
 using Api.Infrastructure;
 using Api.Infrastructure.Data;
-using Api.Features.Products.CreateProduct;
-using Api.Features.Users.CreateUser;
-using Api.Features.Users.GetUsers;
 using FluentValidation;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -15,6 +12,7 @@ builder.Services.AddMediatR(cfg => cfg.RegisterServicesFromAssembly(typeof(Progr
 builder.Services.AddValidatorsFromAssembly(typeof(Program).Assembly);
 
 builder.Services.AddControllers();
+
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 
@@ -32,13 +30,7 @@ app.UseAuthorization();
 
 app.MapControllers();
 
-// Mapear los endpoints de Vertical Slices
-app.MapCreateProduct();
-app.MapCreateUser();
-app.MapGetUsers();
-
 // Inicializar base de datos y sembrar datos con Bogus
 await DbInitializer.InitializeAsync(app.Services);
 
 app.Run();
-

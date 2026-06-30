@@ -6,7 +6,7 @@ namespace Api.Domain.Entities;
 public class User : Entity
 {
     public string FirstName { get; private set; } = string.Empty; // Nombres
-    public string LastName { get; private set; } = string.Empty;  // Apellidos
+    public string LastName { get; private set; } = string.Empty; // Apellidos
     public Email Email { get; private set; }
 
     private User() { }

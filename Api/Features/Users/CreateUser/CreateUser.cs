@@ -3,9 +3,6 @@ using Api.Domain.ValueObjects;
 using Api.Infrastructure.Data;
 using FluentValidation;
 using MediatR;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 
 namespace Api.Features.Users.CreateUser;
 
@@ -36,34 +33,12 @@ internal sealed class CreateUserCommandHandler : IRequestHandler<CreateUserComma
     public async Task<Guid> Handle(CreateUserCommand request, CancellationToken cancellationToken)
     {
         var email = Email.From(request.Email);
-        
-        var user = new User(
-            Guid.NewGuid(),
-            request.FirstName,
-            request.LastName,
-            email
-        );
+
+        var user = new User(Guid.NewGuid(), request.FirstName, request.LastName, email);
 
         _context.Users.Add(user);
         await _context.SaveChangesAsync(cancellationToken);
 
         return user.Id;
-    }
-}
-
-// 4. Endpoint de Minimal API
-public static class CreateUserEndpoint
-{
-    public static void MapCreateUser(this IEndpointRouteBuilder app)
-    {
-        app.MapPost("/api/users", async (CreateUserCommand command, ISender sender) =>
-        {
-            var userId = await sender.Send(command);
-            return Results.Created($"/api/users/{userId}", new { Id = userId });
-        })
-        .WithName("CreateUser")
-        .WithTags("Users")
-        .Produces<Guid>(StatusCodes.Status201Created)
-        .Produces(StatusCodes.Status400BadRequest);
     }
 }

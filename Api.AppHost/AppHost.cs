@@ -6,5 +6,4 @@ var bd = builder
 
 builder.AddProject<Projects.Api>("api").WithExternalHttpEndpoints().WithReference(bd).WaitFor(bd);
 
-
 builder.Build().Run();

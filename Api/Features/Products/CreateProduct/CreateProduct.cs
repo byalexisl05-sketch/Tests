@@ -7,10 +7,8 @@ using MediatR;
 namespace Api.Features.Products.CreateProduct;
 
 // 1. Comando (Request de MediatR)
-public record CreateProductCommand(
-    string Name, 
-    string Description, 
-    decimal PriceAmount) : IRequest<Guid>;
+public record CreateProductCommand(string Name, string Description, decimal PriceAmount)
+    : IRequest<Guid>;
 
 // 2. Validador (FluentValidation)
 public class CreateProductValidator : AbstractValidator<CreateProductCommand>
@@ -32,16 +30,14 @@ internal sealed class CreateProductCommandHandler : IRequestHandler<CreateProduc
         _context = context;
     }
 
-    public async Task<Guid> Handle(CreateProductCommand request, CancellationToken cancellationToken)
+    public async Task<Guid> Handle(
+        CreateProductCommand request,
+        CancellationToken cancellationToken
+    )
     {
         var price = Price.From(request.PriceAmount);
-        
-        var product = new Product(
-            Guid.NewGuid(),
-            request.Name,
-            request.Description,
-            price
-        );
+
+        var product = new Product(Guid.NewGuid(), request.Name, request.Description, price);
 
         _context.Products.Add(product);
         await _context.SaveChangesAsync(cancellationToken);
