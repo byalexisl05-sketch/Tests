@@ -105,8 +105,20 @@ public abstract class Entity
 {
     public Guid Id { get; protected set; }
     public DateTime CreatedAt { get; protected set; } = DateTime.UtcNow;
+    public DateTime? DeletedAt { get; protected set; }  // Soft delete
+
+    public void SoftDelete()
+    {
+        DeletedAt = DateTime.UtcNow;
+    }
+
+    public bool IsDeleted => DeletedAt.HasValue;
 }
 ```
+
+> **Soft Delete**: La propiedad `DeletedAt` permite marcar entidades como eliminadas sin borrarlas realmente de la BD.
+> El método `SoftDelete()` establece la marca de tiempo actual.
+> La propiedad `IsDeleted` es una utilidad para verificar si una entidad fue eliminada.
 
 #### Objetos de Valor con Vogen (`Domain/ValueObjects/`)
 Los objetos de valor son inmutables y se definen por sus atributos.
@@ -332,6 +344,117 @@ internal sealed class CreateUserCommandHandler : IRequestHandler<CreateUserComma
 }
 ```
 
+#### Caso de Uso: Actualizar Usuario (`Features/Users/UpdateUser/UpdateUser.cs`)
+```csharp
+using Api.Domain.Entities;
+using Api.Domain.ValueObjects;
+using Api.Infrastructure.Data;
+using FluentValidation;
+using MediatR;
+using Microsoft.EntityFrameworkCore;
+
+namespace Api.Features.Users.UpdateUser;
+
+public record UpdateUserCommand(
+    Guid Id,
+    string FirstName,
+    string LastName,
+    string Email
+) : IRequest<bool>;  // Devuelve true si la actualización fue exitosa, false si no existe el usuario
+
+public class UpdateUserValidator : AbstractValidator<UpdateUserCommand>
+{
+    public UpdateUserValidator()
+    {
+        RuleFor(x => x.Id)
+            .NotEmpty().WithMessage("El ID del usuario es requerido.");
+
+        RuleFor(x => x.FirstName)
+            .NotEmpty().WithMessage("El nombre es requerido.")
+            .MaximumLength(100).WithMessage("El nombre no puede exceder 100 caracteres.");
+
+        RuleFor(x => x.LastName)
+            .NotEmpty().WithMessage("El apellido es requerido.")
+            .MaximumLength(100).WithMessage("El apellido no puede exceder 100 caracteres.");
+
+        RuleFor(x => x.Email)
+            .NotEmpty().WithMessage("El email es requerido.")
+            .EmailAddress().WithMessage("El email debe ser válido.");
+    }
+}
+
+internal sealed class UpdateUserCommandHandler : IRequestHandler<UpdateUserCommand, bool>
+{
+    private readonly ApplicationDbContext _context;
+
+    public UpdateUserCommandHandler(ApplicationDbContext context)
+    {
+        _context = context;
+    }
+
+    public async Task<bool> Handle(UpdateUserCommand request, CancellationToken cancellationToken)
+    {
+        var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == request.Id, cancellationToken);
+
+        if (user is null)
+            return false;
+
+        var email = Email.From(request.Email);
+        user.UpdateProfile(request.FirstName, request.LastName, email);
+
+        _context.Users.Update(user);
+        await _context.SaveChangesAsync(cancellationToken);
+
+        return true;
+    }
+}
+```
+
+#### Caso de Uso: Eliminar Usuario (Soft Delete) (`Features/Users/DeleteUser/DeleteUser.cs`)
+```csharp
+using Api.Infrastructure.Data;
+using FluentValidation;
+using MediatR;
+using Microsoft.EntityFrameworkCore;
+
+namespace Api.Features.Users.DeleteUser;
+
+public record DeleteUserCommand(Guid Id) : IRequest<bool>;  // Devuelve true si fue eliminado, false si no existe
+
+public class DeleteUserValidator : AbstractValidator<DeleteUserCommand>
+{
+    public DeleteUserValidator()
+    {
+        RuleFor(x => x.Id)
+            .NotEmpty().WithMessage("El ID del usuario es requerido.");
+    }
+}
+
+internal sealed class DeleteUserCommandHandler : IRequestHandler<DeleteUserCommand, bool>
+{
+    private readonly ApplicationDbContext _context;
+
+    public DeleteUserCommandHandler(ApplicationDbContext context)
+    {
+        _context = context;
+    }
+
+    public async Task<bool> Handle(DeleteUserCommand request, CancellationToken cancellationToken)
+    {
+        var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == request.Id, cancellationToken);
+
+        if (user is null || user.DeletedAt.HasValue)
+            return false;  // Usuario no existe o ya fue eliminado
+
+        user.SoftDelete();  // Marca como eliminado sin borrar de la BD
+        _context.Users.Update(user);
+        await _context.SaveChangesAsync(cancellationToken);
+
+        return true;
+    }
+}
+```
+
 #### Caso de Uso: Obtener Usuarios (`Features/Users/GetUsers/GetUsers.cs`)
 ```csharp
 using Api.Domain.Entities;
@@ -345,10 +468,10 @@ namespace Api.Features.Users.GetUsers;
 public record PaginatedResult<T>(List<T> Items, int PageNumber, int PageSize, int TotalCount, int TotalPages);
 
 public record GetUsersQuery(
-    [property: Range(1, int.MaxValue, ErrorMessage = "pageNumber debe ser mayor o igual a 1.")]
+    [Range(1, int.MaxValue, ErrorMessage = "pageNumber debe ser mayor o igual a 1.")]
     int PageNumber = 1,
 
-    [property: Range(1, 100, ErrorMessage = "pageSize debe ser entre 1 y 100.")]
+    [Range(1, 100, ErrorMessage = "pageSize debe ser entre 1 y 100.")]
     int PageSize = 20
 ) : IRequest<PaginatedResult<UserDto>>;
 
@@ -365,7 +488,10 @@ internal sealed class GetUsersQueryHandler : IRequestHandler<GetUsersQuery, Pagi
 
     public async Task<PaginatedResult<UserDto>> Handle(GetUsersQuery request, CancellationToken cancellationToken)
     {
-        var query = _context.Users.OrderBy(u => u.CreatedAt);
+        // Filtrar solo usuarios NO eliminados (DeletedAt == null) - Soft Delete
+        var query = _context.Users
+            .Where(u => u.DeletedAt == null)
+            .OrderBy(u => u.CreatedAt);
 
         var totalCount = await query.CountAsync(cancellationToken);
         var totalPages = (int)Math.Ceiling(totalCount / (double)request.PageSize);
@@ -379,7 +505,30 @@ internal sealed class GetUsersQueryHandler : IRequestHandler<GetUsersQuery, Pagi
         return new PaginatedResult<UserDto>(items, request.PageNumber, request.PageSize, totalCount, totalPages);
     }
 }
+
+// Query para obtener usuario por ID
+public record GetUserByIdQuery(Guid Id) : IRequest<UserDto?>;
+
+internal sealed class GetUserByIdQueryHandler : IRequestHandler<GetUserByIdQuery, UserDto?>
+{
+    private readonly ApplicationDbContext _context;
+
+    public GetUserByIdQueryHandler(ApplicationDbContext context)
+    {
+        _context = context;
+    }
+
+    public async Task<UserDto?> Handle(GetUserByIdQuery request, CancellationToken cancellationToken)
+    {
+        return await _context.Users
+            .Where(u => u.Id == request.Id && u.DeletedAt == null)  // Solo usuarios no eliminados
+            .Select(u => new UserDto(u.Id, u.FirstName, u.LastName, u.Email.Value, u.CreatedAt))
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+}
 ```
+
+> **Nota sobre Soft Delete**: Las queries filtran automáticamente por `DeletedAt == null` para excluir usuarios eliminados.
 
 ---
 
@@ -419,6 +568,8 @@ public class ProductsController : ControllerBase
 ```csharp
 using Api.Features.Users.CreateUser;
 using Api.Features.Users.GetUsers;
+using Api.Features.Users.UpdateUser;
+using Api.Features.Users.DeleteUser;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 
@@ -439,7 +590,7 @@ public class UsersController : ControllerBase
     public async Task<IActionResult> Create([FromBody] CreateUserCommand command)
     {
         var id = await _sender.Send(command);
-        return Created($"/api/users/{id}", new { Id = id });
+        return Created($"/api/users/{id}", new { id });
     }
 
     [HttpGet]
@@ -448,11 +599,37 @@ public class UsersController : ControllerBase
         var users = await _sender.Send(query);
         return Ok(users);
     }
+
+    [HttpGet("{id:guid}")]
+    public async Task<IActionResult> GetById(Guid id)
+    {
+        var user = await _sender.Send(new GetUserByIdQuery(id));
+        return user is null ? NotFound() : Ok(user);
+    }
+
+    [HttpPut("{id:guid}")]
+    public async Task<IActionResult> Update(Guid id, [FromBody] UpdateUserCommand command)
+    {
+        var updateCommand = command with { Id = id };  // Reemplaza el ID del comando
+        var result = await _sender.Send(updateCommand);
+        return result ? Ok(new { message = "Usuario actualizado exitosamente" }) : NotFound();
+    }
+
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> Delete(Guid id)
+    {
+        var result = await _sender.Send(new DeleteUserCommand(id));
+        return result ? Ok(new { message = "Usuario eliminado exitosamente" }) : NotFound();
+    }
 }
 ```
 
-> Nota: la ruta `GET /api/users` ahora acepta parámetros de consulta `pageNumber` y `pageSize`.
-> Estos parámetros se validan automáticamente y devuelven un resultado paginado.
+> **CRUD Completo**:
+> - `POST /api/users` : Crear usuario
+> - `GET /api/users` : Listar usuarios (paginado)
+> - `GET /api/users/{id}` : Obtener usuario por ID
+> - `PUT /api/users/{id}` : Actualizar usuario
+> - `DELETE /api/users/{id}` : Eliminar usuario (soft delete)
 
 ---
 
@@ -690,3 +867,57 @@ app.Run();
 2.  **Responsabilidad Única del Controlador**: El controlador únicamente interactúa con MediatR. No contiene lógica de validación, lógica de mapeo avanzada o accesos directos a base de datos.
 3.  **Aislamiento en Features**: Las slices verticales (`Features/`) son autocontenidas y no deben llamarse unas a otras directamente.
 4.  **Acceso Directo a DbContext en Features**: Las slices verticales (`Features/`) inyectan y utilizan directamente `ApplicationDbContext` para operaciones de lectura y escritura. Esto evita el uso redundante de capas de abstracción como repositorios personalizados y optimiza el uso de características nativas de EF Core (como LINQ y tracking).
+
+---
+
+## 🗑️ Soft Delete
+
+El **soft delete** es una práctica de diseño que marca registros como eliminados sin borrarlos realmente de la base de datos. En esta solución:
+
+- **Propiedad `DeletedAt`**: Un campo nullable que se establece con la marca de tiempo cuando se realiza el borrado.
+- **Método `SoftDelete()`**: Llamado en los handlers de eliminación para marcar la entidad como eliminada.
+- **Filtro automático**: Todas las queries filtran automáticamente por `DeletedAt == null` para excluir registros eliminados.
+- **Recuperabilidad**: Los registros eliminados se conservan en la BD por auditoría y recuperación.
+
+### Ventajas
+- ✅ Mantiene integridad referencial histórica.
+- ✅ Permite auditoría y recuperación.
+- ✅ No requiere borrados en cascada complejos.
+- ✅ Los reportes históricos siguen siendo accesibles.
+
+### Implementación
+El handler de delete valida que:
+1. El usuario exista.
+2. El usuario no haya sido eliminado previamente.
+3. Luego invoca `user.SoftDelete()` y persiste los cambios.
+
+---
+
+## 📊 Testing Integrado
+
+El proyecto incluye una suite de pruebas NUnit (`Api.Tests`) con:
+
+- **9 casos de prueba CRUD completos**:
+  - ✅ Crear usuario
+  - ✅ Obtener usuario por ID
+  - ✅ Obtener usuario no encontrado
+  - ✅ Listar usuarios paginados
+  - ✅ Actualizar usuario exitosamente
+  - ✅ Actualizar usuario no encontrado
+  - ✅ Eliminar usuario (soft delete)
+  - ✅ Eliminar usuario no encontrado
+  - ✅ Prevención de doble eliminación
+
+- **Tecnologías de prueba**:
+  - `NUnit` para framework de pruebas.
+  - `Shouldly` para aserciones fluidas.
+  - `Bogus` para generación de datos fake.
+  - `WebApplicationFactory<Program>` para host de pruebas in-memory.
+  - SQLite in-memory para aislamiento de BD.
+
+Ejecutar pruebas:
+```powershell
+dotnet test Api.Tests\Api.Tests.csproj
+```
+
+Resultado esperado: **9 pruebas pasadas, 0 fallos**

@@ -35,7 +35,9 @@ internal sealed class GetUsersQueryHandler : IRequestHandler<GetUsersQuery, Pagi
         CancellationToken cancellationToken
     )
     {
-        var query = _context.Users.OrderBy(u => u.CreatedAt);
+        var query = _context.Users
+            .Where(u => u.DeletedAt == null)
+            .OrderBy(u => u.CreatedAt);
 
         var totalCount = await query.CountAsync(cancellationToken);
         var totalPages = (int)Math.Ceiling(totalCount / (double)request.PageSize);

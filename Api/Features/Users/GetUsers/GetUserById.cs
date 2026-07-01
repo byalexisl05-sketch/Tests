@@ -18,7 +18,7 @@ internal sealed class GetUserByIdQueryHandler : IRequestHandler<GetUserByIdQuery
     public async Task<UserDto?> Handle(GetUserByIdQuery request, CancellationToken cancellationToken)
     {
         return await _context.Users
-            .Where(u => u.Id == request.Id)
+            .Where(u => u.Id == request.Id && u.DeletedAt == null)
             .Select(u => new UserDto(
                 u.Id,
                 u.FirstName,

@@ -1,5 +1,7 @@
 using Api.Features.Users.CreateUser;
 using Api.Features.Users.GetUsers;
+using Api.Features.Users.UpdateUser;
+using Api.Features.Users.DeleteUser;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 
@@ -20,7 +22,7 @@ public class UsersController : ControllerBase
     public async Task<IActionResult> Create([FromBody] CreateUserCommand command)
     {
         var id = await _sender.Send(command);
-        return Created($"/api/users/{id}", new { Id = id });
+        return Created($"/api/users/{id}", new { id });
     }
 
     [HttpGet]
@@ -35,5 +37,20 @@ public class UsersController : ControllerBase
     {
         var user = await _sender.Send(new GetUserByIdQuery(id));
         return user is null ? NotFound() : Ok(user);
+    }
+
+    [HttpPut("{id:guid}")]
+    public async Task<IActionResult> Update(Guid id, [FromBody] UpdateUserCommand command)
+    {
+        var updateCommand = command with { Id = id };
+        var result = await _sender.Send(updateCommand);
+        return result ? Ok(new { message = "Usuario actualizado exitosamente" }) : NotFound();
+    }
+
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> Delete(Guid id)
+    {
+        var result = await _sender.Send(new DeleteUserCommand(id));
+        return result ? Ok(new { message = "Usuario eliminado exitosamente" }) : NotFound();
     }
 }
