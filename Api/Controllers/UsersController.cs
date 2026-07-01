@@ -29,4 +29,11 @@ public class UsersController : ControllerBase
         var users = await _sender.Send(query);
         return Ok(users);
     }
+
+    [HttpGet("{id:guid}")]
+    public async Task<IActionResult> GetById(Guid id)
+    {
+        var user = await _sender.Send(new GetUserByIdQuery(id));
+        return user is null ? NotFound() : Ok(user);
+    }
 }

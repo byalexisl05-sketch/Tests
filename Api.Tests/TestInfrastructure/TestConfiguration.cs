@@ -1,32 +1,27 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Api.Infrastructure.Data;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Data.SqlClient;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Api.Tests.TestInfrastructure;
 
 public class TestConfiguration<TProgram> : WebApplicationFactory<TProgram> where TProgram : class
 {
-    private const string TestDatabaseName = "CleanApiTestDb";
-    private readonly string _connectionString;
+    private readonly SqliteConnection _connection;
 
     public TestConfiguration()
     {
-        var builder = new SqlConnectionStringBuilder
-        {
-            DataSource = "(localdb)\\MSSQLLocalDB",
-            InitialCatalog = TestDatabaseName,
-            IntegratedSecurity = true,
-            TrustServerCertificate = true
-        };
-
-        _connectionString = builder.ConnectionString;
+        _connection = new SqliteConnection("DataSource=file:tests_db?mode=memory&cache=shared");
+        _connection.Open();
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -35,27 +30,36 @@ public class TestConfiguration<TProgram> : WebApplicationFactory<TProgram> where
         {
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["ConnectionStrings:bd"] = _connectionString
+                ["DatabaseProvider"] = "Sqlite",
+                ["ConnectionStrings:bd"] = _connection.ConnectionString
             });
         });
 
         builder.ConfigureServices(services =>
         {
-            var descriptor = services.SingleOrDefault(
-                d => d.ServiceType == typeof(DbContextOptions<ApplicationDbContext>)
-            );
+            services.RemoveAll(typeof(DbContextOptions<ApplicationDbContext>));
+            services.RemoveAll(typeof(DbContextOptions));
 
-            if (descriptor != null)
+            var descriptorsToRemove = services.Where(sd =>
+                    sd.ServiceType.FullName?.Contains("Microsoft.EntityFrameworkCore") == true ||
+                    sd.ImplementationType?.FullName?.Contains("Microsoft.EntityFrameworkCore") == true ||
+                    sd.ImplementationInstance?.GetType().FullName?.Contains("Microsoft.EntityFrameworkCore") == true ||
+                    sd.ImplementationFactory?.Method.DeclaringType?.FullName?.Contains("Microsoft.EntityFrameworkCore") == true
+                )
+                .ToList();
+
+            foreach (var descriptor in descriptorsToRemove)
             {
                 services.Remove(descriptor);
             }
 
             services.AddDbContext<ApplicationDbContext>(options =>
             {
-                options.UseSqlServer(_connectionString);
+                options.UseSqlite(_connection);
             });
 
-            using var scope = services.BuildServiceProvider().CreateScope();
+            using var serviceProvider = services.BuildServiceProvider();
+            using var scope = serviceProvider.CreateScope();
             var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             dbContext.Database.EnsureCreated();
         });
@@ -63,14 +67,9 @@ public class TestConfiguration<TProgram> : WebApplicationFactory<TProgram> where
 
     public async Task ResetDatabaseAsync()
     {
-        await using var connection = new SqlConnection(_connectionString);
-        await connection.OpenAsync();
-
-        var checkpoint = new Respawn.Checkpoint
-        {
-            TablesToIgnore = new[] { new Respawn.Graph.Table("__EFMigrationsHistory") }
-        };
-
-        await checkpoint.Reset(connection);
+        await using var scope = Services.CreateAsyncScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await dbContext.Database.EnsureDeletedAsync();
+        await dbContext.Database.EnsureCreatedAsync();
     }
 }

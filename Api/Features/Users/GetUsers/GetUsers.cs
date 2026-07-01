@@ -10,10 +10,10 @@ public record PaginatedResult<T>(List<T> Items, int PageNumber, int PageSize, in
 
 // 1. Query (Request de MediatR)
 public record GetUsersQuery(
-    [property: Range(1, int.MaxValue, ErrorMessage = "pageNumber debe ser mayor o igual a 1.")]
+    [Range(1, int.MaxValue, ErrorMessage = "pageNumber debe ser mayor o igual a 1.")]
     int PageNumber = 1,
 
-    [property: Range(1, 100, ErrorMessage = "pageSize debe ser entre 1 y 100.")]
+    [Range(1, 100, ErrorMessage = "pageSize debe ser entre 1 y 100.")]
     int PageSize = 20
 ) : IRequest<PaginatedResult<UserDto>>;
 

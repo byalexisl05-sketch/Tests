@@ -18,9 +18,19 @@ public static class DependencyInjection
             ?? configuration.GetConnectionString("DefaultConnection")
             ?? "Server=(localdb)\\mssqllocaldb;Database=CleanApiDb;Trusted_Connection=True;MultipleActiveResultSets=true";
 
+        var provider = configuration["DatabaseProvider"]?.ToLowerInvariant() ?? "sqlserver";
+
         services.AddDbContext<ApplicationDbContext>(options =>
-            options.UseSqlServer(connectionString)
-        );
+        {
+            if (provider == "sqlite")
+            {
+                options.UseSqlite(connectionString);
+            }
+            else
+            {
+                options.UseSqlServer(connectionString);
+            }
+        });
 
         return services;
     }

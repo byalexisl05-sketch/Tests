@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -53,6 +54,41 @@ public class UsersTests
         pagedResult!.PageNumber.ShouldBe(1);
         pagedResult.PageSize.ShouldBe(10);
         pagedResult.Items.ShouldContain(u => u.FirstName == createCommand.FirstName && u.LastName == createCommand.LastName && u.Email == createCommand.Email);
+    }
+
+    [Test]
+    public async Task GetUserById_ShouldReturnUserWhenExists()
+    {
+        var createCommand = UserFactory.CreateCreateUserCommand();
+
+        var createResponse = await _client.PostAsJsonAsync("/api/users", createCommand);
+        createResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        var createdBody = await createResponse.Content.ReadFromJsonAsync<Dictionary<string, Guid>>();
+        createdBody.ShouldNotBeNull();
+        createdBody!.ShouldContainKey("id");
+
+        var userId = createdBody["id"];
+        var getResponse = await _client.GetAsync($"/api/users/{userId}");
+
+        getResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        var user = await getResponse.Content.ReadFromJsonAsync<UserDto>();
+        user.ShouldNotBeNull();
+        user!.Id.ShouldBe(userId);
+        user.FirstName.ShouldBe(createCommand.FirstName);
+        user.LastName.ShouldBe(createCommand.LastName);
+        user.Email.ShouldBe(createCommand.Email);
+    }
+
+    [Test]
+    public async Task GetUserById_ShouldReturnNotFoundWhenMissing()
+    {
+        var missingId = Guid.NewGuid();
+
+        var getResponse = await _client.GetAsync($"/api/users/{missingId}");
+
+        getResponse.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
     [Test]
