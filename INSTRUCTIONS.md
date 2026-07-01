@@ -821,6 +821,7 @@ public static class DependencyInjection
 ```csharp
 using Api.Infrastructure;
 using Api.Infrastructure.Data;
+using Api.Infrastructure.Behaviors;
 using FluentValidation;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -828,8 +829,13 @@ var builder = WebApplication.CreateBuilder(args);
 // 1. Agregar servicios de Infraestructura y Datos
 builder.Services.AddInfrastructure(builder.Configuration);
 
-// 2. Registrar MediatR escaneando el ensamblado
-builder.Services.AddMediatR(cfg => cfg.RegisterServicesFromAssembly(typeof(Program).Assembly));
+// 2. Registrar MediatR con behaviors (logging, timing, validation)
+builder.Services.AddMediatR(cfg =>
+{
+    cfg.RegisterServicesFromAssembly(typeof(Program).Assembly);
+    cfg.AddOpenBehavior(typeof(LoggingBehavior<,>));
+    cfg.AddOpenBehavior(typeof(TimingBehavior<,>));
+});
 
 // 3. Registrar FluentValidation
 builder.Services.AddValidatorsFromAssembly(typeof(Program).Assembly);
@@ -858,6 +864,8 @@ await DbInitializer.InitializeAsync(app.Services);
 
 app.Run();
 ```
+
+> Los **behaviors** `LoggingBehavior` y `TimingBehavior` se ejecutan automáticamente para cada comando/query que pase por MediatR, proporcionando observabilidad sin necesidad de modificar el código de los handlers.
 
 ---
 
@@ -893,7 +901,184 @@ El handler de delete valida que:
 
 ---
 
-## 📊 Testing Integrado
+## � Behaviors (Pipeline Middleware en MediatR)
+
+Los **behaviors** actúan como middleware en el pipeline de MediatR, interceptando cada comando/query antes de que llegue al handler. Esto proporciona funcionalidades transversales como logging, timing, validación y manejo de errores sin contaminar la lógica de negocio.
+
+### LoggingBehavior (`Infrastructure/Behaviors/LoggingBehavior.cs`)
+
+Registra automáticamente el inicio, parámetros y resultado de cada operación:
+
+```csharp
+using MediatR;
+using System.Text.Json;
+
+namespace Api.Infrastructure.Behaviors;
+
+public sealed class LoggingBehavior<TRequest, TResponse> : IPipelineBehavior<TRequest, TResponse>
+    where TRequest : IRequest<TResponse>
+{
+    private readonly ILogger<LoggingBehavior<TRequest, TResponse>> _logger;
+
+    public LoggingBehavior(ILogger<LoggingBehavior<TRequest, TResponse>> logger)
+    {
+        _logger = logger;
+    }
+
+    public async Task<TResponse> Handle(TRequest request, RequestHandlerDelegate<TResponse> next, CancellationToken cancellationToken)
+    {
+        var requestName = typeof(TRequest).Name;
+        var requestId = Guid.NewGuid().ToString("N")[..8];  // Primeros 8 caracteres del GUID
+
+        try
+        {
+            var requestJson = SerializeRequest(request);
+            _logger.LogInformation(
+                "[LOG-{RequestId}] Iniciando: {RequestName} | Parámetros: {Request}",
+                requestId,
+                requestName,
+                requestJson);
+
+            var response = await next();
+
+            var responseJson = SerializeResponse(response);
+            _logger.LogInformation(
+                "[LOG-{RequestId}] Completado: {RequestName} | Resultado: {Response}",
+                requestId,
+                requestName,
+                responseJson);
+
+            return response;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(
+                ex,
+                "[LOG-{RequestId}] Error en: {RequestName}",
+                requestId,
+                requestName);
+
+            throw;
+        }
+    }
+
+    private static string SerializeRequest(TRequest request)
+    {
+        try
+        {
+            var json = JsonSerializer.Serialize(request);
+            return json.Length > 500 ? json[..500] + "..." : json;
+        }
+        catch
+        {
+            return $"[No serializable: {typeof(TRequest).Name}]";
+        }
+    }
+
+    private static string SerializeResponse(TResponse response)
+    {
+        if (response is null) return "null";
+        try
+        {
+            var json = JsonSerializer.Serialize(response);
+            return json.Length > 500 ? json[..500] + "..." : json;
+        }
+        catch
+        {
+            return $"[No serializable: {typeof(TResponse).Name}]";
+        }
+    }
+}
+```
+
+**Ejemplo de salida**:
+```
+[LOG-a3f7b2c1] Iniciando: CreateUserCommand | Parámetros: {"firstName":"John","lastName":"Doe","email":"john@example.com"}
+[LOG-a3f7b2c1] Completado: CreateUserCommand | Resultado: "3fa85f64-5717-4562-b3fc-2c963f66afa6"
+```
+
+### TimingBehavior (`Infrastructure/Behaviors/TimingBehavior.cs`)
+
+Mide automáticamente el tiempo de ejecución y registra warnings para operaciones lentas:
+
+```csharp
+using MediatR;
+using System.Diagnostics;
+
+namespace Api.Infrastructure.Behaviors;
+
+public sealed class TimingBehavior<TRequest, TResponse> : IPipelineBehavior<TRequest, TResponse>
+    where TRequest : IRequest<TResponse>
+{
+    private readonly ILogger<TimingBehavior<TRequest, TResponse>> _logger;
+    private const long SlowQueryThresholdMilliseconds = 1000;
+
+    public TimingBehavior(ILogger<TimingBehavior<TRequest, TResponse>> logger)
+    {
+        _logger = logger;
+    }
+
+    public async Task<TResponse> Handle(TRequest request, RequestHandlerDelegate<TResponse> next, CancellationToken cancellationToken)
+    {
+        var stopwatch = Stopwatch.StartNew();
+
+        try
+        {
+            var response = await next();
+            stopwatch.Stop();
+
+            if (stopwatch.ElapsedMilliseconds > SlowQueryThresholdMilliseconds)
+            {
+                _logger.LogWarning(
+                    "[TIMING] {RequestName} ejecutado en {ElapsedMilliseconds}ms (LENTO)",
+                    typeof(TRequest).Name,
+                    stopwatch.ElapsedMilliseconds);
+            }
+            else
+            {
+                _logger.LogDebug(
+                    "[TIMING] {RequestName} ejecutado en {ElapsedMilliseconds}ms",
+                    typeof(TRequest).Name,
+                    stopwatch.ElapsedMilliseconds);
+            }
+
+            return response;
+        }
+        catch
+        {
+            stopwatch.Stop();
+            _logger.LogError(
+                "[TIMING] {RequestName} falló después de {ElapsedMilliseconds}ms",
+                typeof(TRequest).Name,
+                stopwatch.ElapsedMilliseconds);
+
+            throw;
+        }
+    }
+}
+```
+
+**Ejemplo de salida**:
+```
+[TIMING] CreateUserCommand ejecutado en 45ms
+[TIMING] GetUsersQuery ejecutado en 1200ms (LENTO)
+[TIMING] UpdateUserCommand falló después de 123ms
+```
+
+### Orden de Ejecución del Pipeline
+
+En `Program.cs`, los behaviors se registran en este orden:
+1. `LoggingBehavior` → Inicia sesión
+2. `TimingBehavior` → Inicia timer
+3. **Handler** → Ejecuta la lógica de negocio
+4. `TimingBehavior` → Detiene timer y registra
+5. `LoggingBehavior` → Registra resultado
+
+Esto permite rastrear correlacionando el `RequestId` entre logs de inicio, timing y finalización.
+
+---
+
+## �📊 Testing Integrado
 
 El proyecto incluye una suite de pruebas NUnit (`Api.Tests`) con:
 

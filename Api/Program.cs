@@ -1,5 +1,6 @@
 using Api.Infrastructure;
 using Api.Infrastructure.Data;
+using Api.Infrastructure.Behaviors;
 using FluentValidation;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -7,8 +8,14 @@ var builder = WebApplication.CreateBuilder(args);
 // Add services to the container.
 builder.Services.AddInfrastructure(builder.Configuration);
 
-// Registrar MediatR y FluentValidation
-builder.Services.AddMediatR(cfg => cfg.RegisterServicesFromAssembly(typeof(Program).Assembly));
+// Registrar MediatR con behaviors (logging, timing, validation)
+builder.Services.AddMediatR(cfg =>
+{
+    cfg.RegisterServicesFromAssembly(typeof(Program).Assembly);
+    cfg.AddOpenBehavior(typeof(LoggingBehavior<,>));
+    cfg.AddOpenBehavior(typeof(TimingBehavior<,>));
+});
+
 builder.Services.AddValidatorsFromAssembly(typeof(Program).Assembly);
 
 builder.Services.AddControllers();
