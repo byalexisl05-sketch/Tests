@@ -1,0 +1,71 @@
+using System;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Threading.Tasks;
+using Api.Features.Users.CreateUser;
+using Api.Features.Users.GetUsers;
+using MediatR;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using NUnit.Framework;
+using Shouldly;
+using Api.Tests.TestInfrastructure;
+
+namespace Api.Tests;
+
+[TestFixture]
+public class UsersTests
+{
+    private TestConfiguration<Program> _factory = null!;
+    private HttpClient _client = null!;
+
+    [SetUp]
+    public async Task SetUp()
+    {
+        _factory = new TestConfiguration<Program>();
+        _client = _factory.CreateClient();
+        await _factory.ResetDatabaseAsync();
+    }
+
+    [TearDown]
+    public void TearDown()
+    {
+        _client.Dispose();
+        _factory.Dispose();
+    }
+
+    [Test]
+    public async Task CreateUser_ShouldReturnCreatedAndAllowPagedQuery()
+    {
+        var createCommand = UserFactory.CreateCreateUserCommand();
+
+        var createResponse = await _client.PostAsJsonAsync("/api/users", createCommand);
+
+        createResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        var getResponse = await _client.GetAsync("/api/users?pageNumber=1&pageSize=10");
+        getResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        var pagedResult = await getResponse.Content.ReadFromJsonAsync<PaginatedResult<UserDto>>();
+        pagedResult.ShouldNotBeNull();
+        pagedResult!.PageNumber.ShouldBe(1);
+        pagedResult.PageSize.ShouldBe(10);
+        pagedResult.Items.ShouldContain(u => u.FirstName == createCommand.FirstName && u.LastName == createCommand.LastName && u.Email == createCommand.Email);
+    }
+
+    [Test]
+    public async Task GetUsersQuery_ThroughMediatRPipeline_ShouldReturnPage()
+    {
+        var scope = _factory.Services.CreateScope();
+        var sender = scope.ServiceProvider.GetRequiredService<ISender>();
+
+        var result = await sender.Send(new GetUsersQuery(PageNumber: 1, PageSize: 10));
+
+        result.ShouldNotBeNull();
+        result.PageNumber.ShouldBe(1);
+        result.PageSize.ShouldBe(10);
+        result.Items.Count.ShouldBeGreaterThanOrEqualTo(0);
+    }
+}

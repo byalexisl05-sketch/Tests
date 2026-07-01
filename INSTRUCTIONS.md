@@ -461,6 +461,55 @@ public class UsersController : ControllerBase
 La infraestructura contiene la conexión a base de datos, la configuración técnica y procesos técnicos como el sembrado de base de datos.
 
 #### Contexto de Base de Datos (`Infrastructure/Data/ApplicationDbContext.cs`)
+
+### 5. Proyecto de Pruebas Integrado (Api.Tests)
+
+Este proyecto utiliza:
+
+- `NUnit` para los tests.
+- `Microsoft.AspNetCore.Mvc.Testing` para crear un host de pruebas de MVC.
+- `Respawn` para reiniciar la base de datos entre pruebas.
+- `FluentAssertions` para aserciones legibles.
+
+El objetivo es ejecutar pruebas funcionales con:
+
+- una base de datos SQL Server local (`(localdb)\\MSSQLLocalDB`),
+- un `WebApplicationFactory<Program>` que arranca el pipeline real de ASP.NET Core,
+- `ISender` de MediatR para enviar queries a través del pipeline y no llamar a handlers directamente.
+
+#### Estructura del proyecto de pruebas
+
+- `Api.Tests/Api.Tests.csproj` : referencias al proyecto `Api` y paquetes de pruebas.
+- `Api.Tests/CustomWebApplicationFactory.cs` : configura una base de datos de prueba y crea el host de pruebas.
+- `Api.Tests/UsersTests.cs` : prueba la creación de usuarios y la consulta paginada a través del pipeline.
+
+#### Flujo de pruebas y reinicio de BD
+
+1. `CustomWebApplicationFactory` configura la cadena de conexión de prueba y reemplaza `ApplicationDbContext`.
+2. Al crear el host de pruebas, se asegura que la base de datos exista con `EnsureCreated()`.
+3. Cada test llama a `ResetDatabaseAsync()` para limpiar tablas usando `Respawn`.
+4. Las pruebas pueden utilizar HTTP y/o `ISender` para verificar el comportamiento real.
+
+> El AppHost `Api.AppHost` ya define un recurso de base de datos `bd` usando `AddSqlServer("bdserver")` y `AddDatabase("bd")`, por lo que la solución visualiza el host de BD separado y la API espera a ese recurso.
+
+### 6. Ejecución de pruebas
+
+Desde la raíz del repositorio:
+
+```powershell
+cd C:\Users\User\OneDrive\Desktop\Tests
+dotnet test Api.Tests\Api.Tests.csproj
+```
+
+Este comando ejecuta todas las pruebas NUnit y reinicia la base de datos de prueba entre cada `SetUp`.
+
+#### Nota
+
+Si quieres adaptar las pruebas para apuntar al AppHost real de Aspire en lugar de `localdb`, basta cambiar `CustomWebApplicationFactory` para configurar la cadena de conexión del recurso `bd` del AppHost y mantener `Respawn` para la limpieza.
+
+#### Fin de la documentación de pruebas
+
+#### Contexto de Base de Datos (`Infrastructure/Data/ApplicationDbContext.cs`)
 ```csharp
 using Api.Domain.Entities;
 using Api.Domain.ValueObjects;

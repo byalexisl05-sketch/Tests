@@ -34,3 +34,5 @@ app.MapControllers();
 await DbInitializer.InitializeAsync(app.Services);
 
 app.Run();
+
+public partial class Program { }
